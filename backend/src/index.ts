@@ -4,7 +4,7 @@ import { closeDataStore, initDataStore } from './lib/datastore';
 import { getDbEngine } from './lib/db-config';
 
 const port = Number(process.env.PORT || 4000);
-const host = process.env.HOST || '127.0.0.1';
+const host = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
 
 async function start() {
   const engine = getDbEngine();
