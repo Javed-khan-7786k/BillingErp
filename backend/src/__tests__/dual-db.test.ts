@@ -106,6 +106,127 @@ describe('Dual Database Support (SQLite <-> MongoDB via .env)', () => {
     expect(getDbEngine()).toBe('mongodb');
   });
 
+  it('activates First-Time Setup when SQLite DB has 0 users and locks setup after completion', async () => {
+    const store = await initDataStore();
+    expect(await store.countUsers()).toBe(0);
+
+    const srv = await startServer();
+    try {
+      const before = await apiJson(srv.baseUrl, '/api/setup/status');
+      expect(before.status).toBe(200);
+      expect(before.body.needsSetup).toBe(true);
+      expect(before.body.userCount).toBe(0);
+
+      const done = await apiJson(srv.baseUrl, '/api/setup/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          shopName: 'Sharma Trading Co.',
+          addressLine1: 'Main Road',
+          city: 'Gorakhpur',
+          stateName: 'UTTAR PRADESH',
+          stateCode: '09',
+          jurisdiction: 'GORAKHPUR',
+          challanPrefix: 'ST',
+          invoicePrefix: 'INV',
+          defaultIsGst: true,
+          ownerName: 'Rajesh Sharma',
+          username: 'admin',
+          password: 'strongpassword123',
+        }),
+      });
+      expect(done.status).toBe(201);
+      expect(done.body.token).toBeTruthy();
+      expect(done.body.user.role).toBe('OWNER');
+      expect(done.body.settings.shopName).toBe('Sharma Trading Co.');
+
+      const after = await apiJson(srv.baseUrl, '/api/setup/status');
+      expect(after.status).toBe(200);
+      expect(after.body.needsSetup).toBe(false);
+      expect(after.body.userCount).toBe(1);
+
+      const locked = await apiJson(srv.baseUrl, '/api/setup/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          shopName: 'Hijack',
+          stateCode: '09',
+          jurisdiction: 'DELHI',
+          ownerName: 'Bad',
+          username: 'badadmin',
+          password: 'strongpassword123',
+        }),
+      });
+      expect(locked.status).toBe(409);
+
+      const loginRes = await apiJson(srv.baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: 'admin', password: 'strongpassword123' }),
+      });
+      expect(loginRes.status).toBe(200);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('activates First-Time Setup on empty MongoDB and locks after completion', async () => {
+    const uri = 'mongodb://127.0.0.1:27017';
+    if (!(await isLocalMongoReachable(uri))) return;
+
+    const dbName = `balaji_setup_test_${Date.now()}`;
+    process.env.MONGODB_ENABLED = 'true';
+    process.env.MONGODB_URI = uri;
+    process.env.MONGODB_DB_NAME = dbName;
+
+    const store = await initDataStore();
+    expect(await store.countUsers()).toBe(0);
+
+    const srv = await startServer();
+    try {
+      const before = await apiJson(srv.baseUrl, '/api/setup/status');
+      expect(before.status).toBe(200);
+      expect(before.body.needsSetup).toBe(true);
+      expect(before.body.database).toBe('mongodb');
+
+      const done = await apiJson(srv.baseUrl, '/api/setup/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          shopName: 'Gupta Pharma ERP',
+          city: 'Lucknow',
+          stateName: 'UTTAR PRADESH',
+          stateCode: '09',
+          jurisdiction: 'LUCKNOW',
+          ownerName: 'Amit Gupta',
+          username: 'amit',
+          password: 'strongpassword123',
+        }),
+      });
+      expect(done.status).toBe(201);
+      expect(done.body.settings.shopName).toBe('Gupta Pharma ERP');
+
+      const after = await apiJson(srv.baseUrl, '/api/setup/status');
+      expect(after.body.needsSetup).toBe(false);
+
+      const locked = await apiJson(srv.baseUrl, '/api/setup/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          shopName: 'Hijack',
+          stateCode: '09',
+          jurisdiction: 'DELHI',
+          ownerName: 'Bad',
+          username: 'badadmin',
+          password: 'strongpassword123',
+        }),
+      });
+      expect(locked.status).toBe(409);
+    } finally {
+      await srv.close();
+      await closeDataStore();
+      const cleanupClient = new MongoClient(uri);
+      await cleanupClient.connect();
+      await cleanupClient.db(dbName).dropDatabase();
+      await cleanupClient.close();
+    }
+  });
+
   it('runs full billing lifecycle on MongoDB when local mongod is available', async () => {
     const uri = 'mongodb://127.0.0.1:27017';
     if (!(await isLocalMongoReachable(uri))) {

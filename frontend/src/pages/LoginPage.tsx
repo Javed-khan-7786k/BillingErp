@@ -6,12 +6,12 @@ import { useI18n } from '../i18n';
 import { MicronsollFooter } from '../components/MicronsollFooter';
 
 export const LoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, appName } = useAuth();
   const { lang, toggleLang, t } = useI18n();
   const navigate = useNavigate();
 
-  const [username, setUsername] = useState('owner');
-  const [password, setPassword] = useState('owner123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -37,7 +37,7 @@ export const LoginPage: React.FC = () => {
           <div>
             <div className="mb-3 h-1 w-10 rounded-full bg-zinc-400" />
             <h1 className="text-2xl font-extrabold text-zinc-900 tracking-wide">
-              {t.appTitle}
+              {appName || t.appTitle}
             </h1>
             <p className="text-sm text-zinc-500">{t.appSubtitle}</p>
           </div>
@@ -100,12 +100,6 @@ export const LoginPage: React.FC = () => {
             {submitting ? t.signingIn : t.signIn}
           </button>
         </form>
-
-        <div className="mt-5 rounded-md bg-zinc-50 border border-zinc-200 p-3 text-xs text-zinc-600">
-          <div className="font-semibold text-zinc-700 mb-1">Default Seed Credentials:</div>
-          <div>Owner: <code className="font-mono">owner / owner123</code></div>
-          <div>Operator: <code className="font-mono">operator / oper123</code></div>
-        </div>
       </div>
       </div>
       <MicronsollFooter tone="dark" showDbBadge className="border-t border-white/10" />

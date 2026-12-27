@@ -131,6 +131,15 @@ export interface CreatePaymentPayload {
   remarks: string;
 }
 
+export interface InitialSetupPayload {
+  shop: Omit<ShopSettingsDTO, 'id' | 'backupCopyDir'> & { backupCopyDir?: string };
+  owner: {
+    username: string;
+    name: string;
+    passwordHash: string;
+  };
+}
+
 export interface DateRangeFilter {
   from?: string;
   to?: string;
@@ -146,6 +155,8 @@ export interface IDataStore {
   healthCheck(): Promise<{ ok: boolean; database: DbEngine; dbLabel: string; details?: string }>;
 
   // Auth & Users
+  countUsers(): Promise<number>;
+  completeInitialSetup(input: InitialSetupPayload): Promise<{ user: UserDTO; settings: ShopSettingsDTO }>;
   findUserByUsername(username: string): Promise<UserRecord | null>;
   findUserById(id: string): Promise<UserRecord | null>;
   listUsers(): Promise<UserDTO[]>;

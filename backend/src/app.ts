@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import { ZodError } from 'zod';
 import { getDbEngine } from './lib/db-config';
 import { authRouter } from './routes/auth.routes';
+import { setupRouter } from './routes/setup.routes';
 import { settingsRouter } from './routes/settings.routes';
 import { partyRouter } from './routes/party.routes';
 import { itemRouter } from './routes/item.routes';
@@ -99,6 +100,7 @@ export function createApp(options: CreateAppOptions = {}) {
     }
   });
 
+  app.use('/api/setup', setupRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/parties', partyRouter);

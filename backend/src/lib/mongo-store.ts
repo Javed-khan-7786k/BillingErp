@@ -27,6 +27,7 @@ import type {
   CreatePaymentPayload,
   DateRangeFilter,
   IDataStore,
+  InitialSetupPayload,
   ItemInput,
   MergeChallansPayload,
   PartyInput,
@@ -720,6 +721,91 @@ export class MongoDataStore implements IDataStore {
   }
 
   // ---------- Auth & Users ----------
+  async countUsers(): Promise<number> {
+    const db = await this.ensureDb();
+    return this.cols(db).users.countDocuments({});
+  }
+
+  async completeInitialSetup(input: InitialSetupPayload) {
+    const db = await this.ensureDb();
+    return this.runLocked(async () => {
+      const c = this.cols(db);
+      const count = await c.users.countDocuments({});
+      if (count > 0) {
+        throw Object.assign(new Error('Setup has already been completed'), { status: 409 });
+      }
+
+      const ts = nowIso();
+      const s = input.shop;
+      await c.settings.updateOne(
+        { id: 'default' },
+        {
+          $set: {
+            id: 'default',
+            shopName: s.shopName.trim(),
+            addressLine1: s.addressLine1.trim(),
+            addressLine2: s.addressLine2.trim(),
+            city: s.city.trim(),
+            stateName: s.stateName.trim(),
+            stateCode: s.stateCode.trim().padStart(2, '0'),
+            gstin: s.gstin.trim(),
+            dlNo: s.dlNo.trim(),
+            phone: s.phone.trim(),
+            jurisdiction: s.jurisdiction.trim(),
+            challanPrefix: s.challanPrefix.trim(),
+            invoicePrefix: s.invoicePrefix.trim(),
+            defaultIsGst: Boolean(s.defaultIsGst),
+            backupCopyDir: (s.backupCopyDir ?? '').trim(),
+            updatedAt: ts,
+          },
+        },
+        { upsert: true }
+      );
+
+      const ownerId = newId();
+      const username = input.owner.username.trim().toLowerCase();
+      const userDoc: AnyDoc = {
+        id: ownerId,
+        username,
+        name: input.owner.name.trim(),
+        passwordHash: input.owner.passwordHash,
+        role: 'OWNER',
+        isActive: true,
+        mustChangePassword: false,
+        deletedAt: null,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      await c.users.insertOne(userDoc);
+
+      const fy = getFinancialYear(new Date());
+      await c.series.updateOne(
+        { docType: 'CHALLAN', financialYear: fy, prefix: s.challanPrefix.trim() },
+        { $setOnInsert: { id: newId(), docType: 'CHALLAN', financialYear: fy, prefix: s.challanPrefix.trim(), nextSeq: 1, updatedAt: ts } },
+        { upsert: true }
+      );
+      await c.series.updateOne(
+        { docType: 'INVOICE', financialYear: fy, prefix: s.invoicePrefix.trim() },
+        { $setOnInsert: { id: newId(), docType: 'INVOICE', financialYear: fy, prefix: s.invoicePrefix.trim(), nextSeq: 1, updatedAt: ts } },
+        { upsert: true }
+      );
+
+      const user = this.toUserDto(userDoc);
+      const settings = await this.getSettingsInternal(db);
+
+      await this.recordAuditInternal(db, {
+        userId: ownerId,
+        username,
+        entityType: 'SETUP',
+        entityId: 'default',
+        action: 'CREATE',
+        after: { shopName: settings.shopName, ownerUsername: username },
+      });
+
+      return { user, settings };
+    });
+  }
+
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     const db = await this.ensureDb();
     const row = await this.cols(db).users.findOne({ username: username.trim().toLowerCase() });

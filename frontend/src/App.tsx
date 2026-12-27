@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { I18nProvider, useI18n } from './i18n';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
+import { SetupPage } from './pages/SetupPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PartyPage } from './pages/PartyPage';
 import { ItemPage } from './pages/ItemPage';
@@ -129,8 +130,37 @@ const ForceChangePasswordView: React.FC = () => {
   );
 };
 
+const SetupRoute: React.FC = () => {
+  const { needsSetup, user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#111111] text-zinc-300 text-sm">
+        Loading...
+      </div>
+    );
+  }
+  if (!needsSetup) {
+    return <Navigate to={user ? '/' : '/login'} replace />;
+  }
+  return <SetupPage />;
+};
+
+const LoginRoute: React.FC = () => {
+  const { needsSetup, user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#111111] text-zinc-300 text-sm">
+        Loading...
+      </div>
+    );
+  }
+  if (needsSetup) return <Navigate to="/setup" replace />;
+  if (user) return <Navigate to="/" replace />;
+  return <LoginPage />;
+};
+
 const ProtectedRoutes: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, needsSetup, loading } = useAuth();
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-zinc-500">
@@ -138,6 +168,7 @@ const ProtectedRoutes: React.FC = () => {
       </div>
     );
   }
+  if (needsSetup) return <Navigate to="/setup" replace />;
   if (!user) return <Navigate to="/login" replace />;
   if (user.mustChangePassword) return <ForceChangePasswordView />;
   return <Layout />;
@@ -150,7 +181,8 @@ export const App: React.FC = () => {
         <HashRouter>
           <KeyboardShortcuts>
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/setup" element={<SetupRoute />} />
+            <Route path="/login" element={<LoginRoute />} />
             <Route element={<ProtectedRoutes />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/challans/new" element={<ChallanEntryPage />} />

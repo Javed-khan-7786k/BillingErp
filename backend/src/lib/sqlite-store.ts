@@ -32,6 +32,7 @@ import type {
   CreatePaymentPayload,
   DateRangeFilter,
   IDataStore,
+  InitialSetupPayload,
   ItemInput,
   MergeChallansPayload,
   PartyInput,
@@ -92,6 +93,103 @@ export class SqliteDataStore implements IDataStore {
   }
 
   // ---------- Auth & Users ----------
+  async countUsers(): Promise<number> {
+    const row = queryOne<{ cnt: number }>(getDb(), 'SELECT COUNT(*) AS cnt FROM User');
+    return Number(row?.cnt ?? 0);
+  }
+
+  async completeInitialSetup(input: InitialSetupPayload) {
+    return withTx((tx) => {
+      const check = queryOne<{ cnt: number }>(tx, 'SELECT COUNT(*) AS cnt FROM User');
+      if (check && Number(check.cnt) > 0) {
+        throw Object.assign(new Error('Setup has already been completed'), { status: 409 });
+      }
+
+      const s = input.shop;
+      tx.prepare(
+        `INSERT INTO ShopSettings (
+          id, shopName, addressLine1, addressLine2, city, stateName, stateCode,
+          gstin, dlNo, phone, jurisdiction, challanPrefix, invoicePrefix, defaultIsGst, backupCopyDir, updatedAt
+        ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET
+          shopName = excluded.shopName,
+          addressLine1 = excluded.addressLine1,
+          addressLine2 = excluded.addressLine2,
+          city = excluded.city,
+          stateName = excluded.stateName,
+          stateCode = excluded.stateCode,
+          gstin = excluded.gstin,
+          dlNo = excluded.dlNo,
+          phone = excluded.phone,
+          jurisdiction = excluded.jurisdiction,
+          challanPrefix = excluded.challanPrefix,
+          invoicePrefix = excluded.invoicePrefix,
+          defaultIsGst = excluded.defaultIsGst,
+          backupCopyDir = excluded.backupCopyDir,
+          updatedAt = datetime('now')`
+      ).run(
+        s.shopName.trim(),
+        s.addressLine1.trim(),
+        s.addressLine2.trim(),
+        s.city.trim(),
+        s.stateName.trim(),
+        s.stateCode.trim().padStart(2, '0'),
+        s.gstin.trim(),
+        s.dlNo.trim(),
+        s.phone.trim(),
+        s.jurisdiction.trim(),
+        s.challanPrefix.trim(),
+        s.invoicePrefix.trim(),
+        s.defaultIsGst ? 1 : 0,
+        (s.backupCopyDir ?? '').trim()
+      );
+
+      const ownerId = newId();
+      const username = input.owner.username.trim().toLowerCase();
+      tx.prepare(
+        `INSERT INTO User (id, username, name, passwordHash, role, isActive, mustChangePassword)
+         VALUES (?, ?, ?, ?, 'OWNER', 1, 0)`
+      ).run(ownerId, username, input.owner.name.trim(), input.owner.passwordHash);
+
+      const fy = getFinancialYear(new Date());
+      tx.prepare(
+        `INSERT OR IGNORE INTO BillSeries (id, docType, financialYear, prefix, nextSeq)
+         VALUES (?, 'CHALLAN', ?, ?, 1)`
+      ).run(newId(), fy, s.challanPrefix.trim());
+      tx.prepare(
+        `INSERT OR IGNORE INTO BillSeries (id, docType, financialYear, prefix, nextSeq)
+         VALUES (?, 'INVOICE', ?, ?, 1)`
+      ).run(newId(), fy, s.invoicePrefix.trim());
+
+      const userRow = queryOne<Record<string, unknown>>(
+        tx,
+        'SELECT id, username, name, role, isActive, mustChangePassword, createdAt FROM User WHERE id = ?',
+        ownerId
+      )!;
+      const user: UserDTO = {
+        id: String(userRow.id),
+        username: String(userRow.username),
+        name: String(userRow.name),
+        role: String(userRow.role) as UserDTO['role'],
+        isActive: Boolean(userRow.isActive),
+        mustChangePassword: Boolean(userRow.mustChangePassword),
+        createdAt: String(userRow.createdAt ?? ''),
+      };
+      const settings = getOrCreateShopSettings(tx);
+
+      recordAuditLog(tx, {
+        userId: ownerId,
+        username,
+        entityType: 'SETUP',
+        entityId: 'default',
+        action: 'CREATE',
+        after: { shopName: settings.shopName, ownerUsername: username },
+      });
+
+      return { user, settings };
+    });
+  }
+
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     const row = queryOne<Record<string, unknown>>(
       getDb(),
