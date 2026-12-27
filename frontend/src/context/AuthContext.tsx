@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { ShopSettingsDTO, UserRole } from '@balaji/shared';
-import { apiFetch } from '../lib/api';
+import { API_BASE, apiFetch } from '../lib/api';
 
 export interface AuthUser {
   id: string;
@@ -42,6 +42,8 @@ interface AuthContextValue {
   settings: ShopSettingsDTO | null;
   needsSetup: boolean;
   appName: string;
+  dbLabel: string | null;
+  apiError: string | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   completeSetup: (payload: CompleteSetupInput) => Promise<void>;
@@ -57,6 +59,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [settings, setSettings] = useState<ShopSettingsDTO | null>(null);
   const [needsSetup, setNeedsSetup] = useState<boolean>(false);
   const [appName, setAppName] = useState<string>('Billing ERP');
+  const [dbLabel, setDbLabel] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshSettings = async () => {
@@ -72,10 +76,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let active = true;
     const bootstrap = async () => {
       try {
+        console.log(`[Billing ERP] Checking backend & DB status at ${API_BASE}/setup/status`);
         const status = await apiFetch<SetupStatusResponse>('/setup/status');
         if (!active) return;
+        setApiError(null);
         if (status.appName?.trim()) setAppName(status.appName.trim());
+        setDbLabel(status.dbLabel || (status.database === 'mongodb' ? 'MongoDB' : 'SQLite'));
         setNeedsSetup(Boolean(status.needsSetup));
+        console.log(
+          `[Billing ERP] Connected | DB: ${status.dbLabel || status.database} | Users: ${status.userCount} | Mode: ${status.needsSetup ? 'FIRST-TIME SETUP (/setup)' : 'LOGIN (/login)'}`
+        );
 
         if (status.needsSetup) {
           localStorage.removeItem('balaji_token');
@@ -83,8 +93,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSettings(null);
           return;
         }
-      } catch {
-        // Fallback safely to normal auth check if status endpoint is briefly unavailable
+      } catch (err) {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Unable to reach backend API';
+        setApiError(`Backend unreachable (${API_BASE}/setup/status): ${msg}`);
+        console.error(
+          `[Billing ERP] Backend/DB status check FAILED at ${API_BASE}/setup/status ->`,
+          msg
+        );
+        if (API_BASE === '/api' && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+          console.warn(
+            '[Billing ERP] Static frontend detected with default API_BASE="/api". Set VITE_API_URL in Vercel Environment Variables to your backend URL (e.g. https://<your-backend>.onrender.com/api) and redeploy.'
+          );
+        }
       }
 
       const token = localStorage.getItem('balaji_token');
@@ -160,6 +181,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         settings,
         needsSetup,
         appName,
+        dbLabel,
+        apiError,
         loading,
         login,
         completeSetup,

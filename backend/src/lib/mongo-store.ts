@@ -105,27 +105,57 @@ export class MongoDataStore implements IDataStore {
       await this.close();
     }
 
-    const client = new MongoClient(uri, {
-      serverSelectionTimeoutMS: 5000,
-    });
+    let safeTarget = 'mongodb';
     try {
-      await client.connect();
-      const db = client.db(dbName);
-      await db.command({ ping: 1 });
-      await this.ensureIndexes(db);
-      this.client = client;
-      this.db = db;
-      this.connectedUri = uri;
-      this.connectedDbName = dbName;
-      console.log(`[Shri Balaji Billing] Connected to MongoDB database "${dbName}".`);
-      return db;
-    } catch (err) {
-      await client.close().catch(() => {});
-      const message = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `MongoDB connection failed (${dbName}). Ensure MongoDB is running or set MONGODB_ENABLED=false in .env to use SQLite. Details: ${message}`
-      );
+      const parsed = new URL(uri);
+      safeTarget = `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      // keep generic label
     }
+
+    let lastErr: unknown;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const startedAt = Date.now();
+      console.log(
+        `[Billing ERP] Connecting to MongoDB (${safeTarget} / db: "${dbName}") [attempt ${attempt}/${maxAttempts}]...`
+      );
+      const client = new MongoClient(uri, {
+        serverSelectionTimeoutMS: 20000,
+        connectTimeoutMS: 15000,
+        socketTimeoutMS: 30000,
+        family: 4,
+      });
+      try {
+        await client.connect();
+        const db = client.db(dbName);
+        await db.command({ ping: 1 });
+        await this.ensureIndexes(db);
+        this.client = client;
+        this.db = db;
+        this.connectedUri = uri;
+        this.connectedDbName = dbName;
+        console.log(
+          `[Billing ERP] MongoDB CONNECTED in ${Date.now() - startedAt}ms (${safeTarget} / db: "${dbName}").`
+        );
+        return db;
+      } catch (err) {
+        lastErr = err;
+        await client.close().catch(() => {});
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt < maxAttempts) {
+          console.warn(
+            `[Billing ERP] MongoDB connect attempt ${attempt}/${maxAttempts} failed (${msg}). Retrying...`
+          );
+          await new Promise((r) => setTimeout(r, 1500 * attempt));
+        }
+      }
+    }
+
+    const message = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    throw new Error(
+      `MongoDB connection failed (${dbName}). Ensure MongoDB is running or set MONGODB_ENABLED=false in .env to use SQLite. Details: ${message}`
+    );
   }
 
   private cols(db: Db) {
@@ -149,38 +179,59 @@ export class MongoDataStore implements IDataStore {
 
   private async ensureIndexes(db: Db): Promise<void> {
     const c = this.cols(db);
-    await Promise.all([
-      c.settings.createIndex({ id: 1 }, { unique: true }),
-      c.users.createIndex({ id: 1 }, { unique: true }),
-      c.users.createIndex({ username: 1 }, { unique: true }),
-      c.parties.createIndex({ id: 1 }, { unique: true }),
-      c.parties.createIndex({ name: 1 }),
-      c.parties.createIndex({ deletedAt: 1 }),
-      c.items.createIndex({ id: 1 }, { unique: true }),
-      c.items.createIndex({ name: 1 }),
-      c.items.createIndex({ deletedAt: 1 }),
-      c.series.createIndex({ id: 1 }, { unique: true }),
-      c.series.createIndex({ docType: 1, financialYear: 1, prefix: 1 }, { unique: true }),
-      c.invoices.createIndex({ id: 1 }, { unique: true }),
-      c.invoices.createIndex({ billNo: 1, financialYear: 1 }, { unique: true }),
-      c.invoices.createIndex({ billDate: -1 }),
-      c.invoices.createIndex({ partyId: 1 }),
-      c.invoiceItems.createIndex({ invoiceId: 1, lineOrder: 1 }),
-      c.challans.createIndex({ id: 1 }, { unique: true }),
-      c.challans.createIndex({ billNo: 1, financialYear: 1 }, { unique: true }),
-      c.challans.createIndex({ billDate: -1 }),
-      c.challans.createIndex({ partyId: 1 }),
-      c.challans.createIndex({ status: 1 }),
-      c.challanItems.createIndex({ challanId: 1, lineOrder: 1 }),
-      c.stockLedger.createIndex({ itemId: 1, createdAt: -1 }),
-      c.partyLedger.createIndex({ partyId: 1, txDate: 1, createdAt: 1 }),
-      c.payments.createIndex({ id: 1 }, { unique: true }),
-      c.payments.createIndex({ voucherNo: 1 }, { unique: true }),
-      c.payments.createIndex({ partyId: 1, paymentDate: -1 }),
-      c.auditLogs.createIndex({ entityType: 1, entityId: 1, createdAt: -1 }),
-      c.idempotency.createIndex({ key: 1, userId: 1, method: 1, path: 1 }, { unique: true }),
-      c.idempotency.createIndex({ createdAtDate: 1 }, { expireAfterSeconds: 24 * 60 * 60 }),
-    ]);
+    // Use one batched createIndexes call per collection (faster & gentler on Atlas M0 than 30 parallel calls)
+    const tasks: Array<Promise<unknown>> = [
+      c.settings.createIndexes([{ key: { id: 1 }, unique: true }]),
+      c.users.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { username: 1 }, unique: true },
+      ]),
+      c.parties.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { name: 1 } },
+        { key: { deletedAt: 1 } },
+      ]),
+      c.items.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { name: 1 } },
+        { key: { deletedAt: 1 } },
+      ]),
+      c.series.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { docType: 1, financialYear: 1, prefix: 1 }, unique: true },
+      ]),
+      c.invoices.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { billNo: 1, financialYear: 1 }, unique: true },
+        { key: { billDate: -1 } },
+        { key: { partyId: 1 } },
+      ]),
+      c.invoiceItems.createIndexes([{ key: { invoiceId: 1, lineOrder: 1 } }]),
+      c.challans.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { billNo: 1, financialYear: 1 }, unique: true },
+        { key: { billDate: -1 } },
+        { key: { partyId: 1 } },
+        { key: { status: 1 } },
+      ]),
+      c.challanItems.createIndexes([{ key: { challanId: 1, lineOrder: 1 } }]),
+      c.stockLedger.createIndexes([{ key: { itemId: 1, createdAt: -1 } }]),
+      c.partyLedger.createIndexes([{ key: { partyId: 1, txDate: 1, createdAt: 1 } }]),
+      c.payments.createIndexes([
+        { key: { id: 1 }, unique: true },
+        { key: { voucherNo: 1 }, unique: true },
+        { key: { partyId: 1, paymentDate: -1 } },
+      ]),
+      c.auditLogs.createIndexes([{ key: { entityType: 1, entityId: 1, createdAt: -1 } }]),
+      c.idempotency.createIndexes([
+        { key: { key: 1, userId: 1, method: 1, path: 1 }, unique: true },
+        { key: { createdAtDate: 1 }, expireAfterSeconds: 24 * 60 * 60 },
+      ]),
+    ];
+
+    for (let i = 0; i < tasks.length; i += 5) {
+      await Promise.all(tasks.slice(i, i + 5));
+    }
   }
 
   async init(): Promise<void> {

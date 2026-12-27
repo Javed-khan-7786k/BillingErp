@@ -15,14 +15,11 @@ async function start() {
   const store = await initDataStore();
   if (String(process.env.AUTO_SEED ?? '').trim().toLowerCase() === 'true') {
     await store.ensureSeeded();
-  } else {
-    const userCount = await store.countUsers();
-    if (userCount === 0) {
-      console.log(
-        '[Billing ERP] No users found in database — First-Time Setup mode active.'
-      );
-    }
   }
+  const userCount = await store.countUsers();
+  console.log(
+    `[Billing ERP] Database ready | Engine: ${engine === 'mongodb' ? 'MongoDB' : 'SQLite'} | Users: ${userCount} | Mode: ${userCount === 0 ? 'FIRST-TIME SETUP (/setup)' : 'LOGIN (/login)'}`
+  );
   await store.runStartupChecks();
 
   let server: ReturnType<ReturnType<typeof createApp>['listen']> | null = null;

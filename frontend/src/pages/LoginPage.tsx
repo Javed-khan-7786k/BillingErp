@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { MicronsollFooter } from '../components/MicronsollFooter';
 
 export const LoginPage: React.FC = () => {
-  const { login, appName } = useAuth();
+  const { login, appName, apiError } = useAuth();
   const { lang, toggleLang, t } = useI18n();
   const navigate = useNavigate();
 
@@ -52,6 +52,13 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <h2 className="mt-6 text-base font-semibold text-zinc-800">{t.loginTitle}</h2>
+
+        {apiError && (
+          <div className="mt-3 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800 break-words">
+            <div className="font-semibold mb-0.5">Backend API Not Connected</div>
+            <div>{apiError}</div>
+          </div>
+        )}
 
         {error && (
           <div className="mt-3 rounded-md bg-zinc-50 border border-zinc-200 px-3 py-2 text-sm text-zinc-700">
