@@ -1,0 +1,32 @@
+{
+  "name": "shri-balaji-billing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production-grade Challan & Billing Software (Marg/Tally style) — C++ Win32 + CEF + React + Vite + Tailwind + SQLite",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,yellow \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "predev": "npm run build:shared",
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "build:shared": "npm run build --workspace=shared",
+    "build:backend": "npm run build --workspace=backend",
+    "build:frontend": "npm run build --workspace=frontend",
+    "build": "npm run build:shared && npm run build:backend && npm run build:frontend",
+    "pretest": "npm run build:shared",
+    "test": "npm run test --workspace=backend",
+    "preseed": "npm run build:shared",
+    "seed": "npm run seed --workspace=backend",
+    "postinstall": "npm run build:shared",
+    "cef:fetch": "powershell -ExecutionPolicy Bypass -File native-cef/scripts/fetch-cef.ps1",
+    "cef:configure": "cmake -S native-cef -B native-cef/build -A x64",
+    "cef:build": "cmake --build native-cef/build --config Release"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
